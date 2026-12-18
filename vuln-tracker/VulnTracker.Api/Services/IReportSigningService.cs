@@ -8,6 +8,7 @@ public class SigningOptions{
     public string KeyId { get; set; } = "sig-k1";
 
     public string? PrivateKeyPem { get; set; } // nullable for now since i sont know/not sure if this is mandatory 
+    public string? KeyStoragePath { get; set; }
 }
 
 public interface IReportSigningService{

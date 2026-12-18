@@ -10,7 +10,7 @@ namespace VulnTracker.Api.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [Authorize]
-public class FindingsController(IFindingService findingService, IAuthorizationService authorizationService) : ControllerBase{
+public class FindingsController(IFindingService findingService, IAuthorizationService authorizationService, IUserDirectoryService userDirectoryService) : ControllerBase{
     private AuditActor GetCurrentActor(){
         var sub = User.FindFirst("sub")?.Value ?? "unknown";
         var username = User.FindFirst("preferred_username")?.Value ?? "unknown";
@@ -69,9 +69,18 @@ public class FindingsController(IFindingService findingService, IAuthorizationSe
     }
 
     [HttpPatch("{id:guid}/assign")]
-    [Authorize(Policy = AuthPolicies.CanAssignFindings)]
-    public async Task<IActionResult> Assign(Guid id, [FromBody] AssignFindingDto dto){
-        var updated = await findingService.AssignAsync(id, dto.AssignedToUserId, GetCurrentActor());
+    [Authorize(Policy = AuthPolicies.CanAssignFindings)] 
+    public async Task<IActionResult> Assign( Guid id, [FromBody] AssignFindingDto dto, CancellationToken cancellationToken){
+        if (!Guid.TryParse(dto.AssignedToUserId, out var parsedUserId)){
+            return BadRequest(new { error = "AssignedToUserId must be a valid Keycloak user UUID." });
+        }
+
+        var normalizedUserId = parsedUserId.ToString("D");
+        if (!await userDirectoryService.UserExistsAsync(normalizedUserId, cancellationToken)){
+            return BadRequest(new { error = "The specified user does not exist or is disabled in Keycloak." });
+        }
+
+        var updated = await findingService.AssignAsync(id, normalizedUserId, GetCurrentActor());
         return updated is null ? NotFound() : Ok(updated);
     }
 

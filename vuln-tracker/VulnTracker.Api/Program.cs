@@ -32,6 +32,11 @@ builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddSingleton<IAuditIntegrityService, AuditIntegrityService>();
 builder.Services.AddScoped<IAuditLogService, AuditLogService>();
 builder.Services.AddMemoryCache();
+builder.Services.AddHttpClient("KeycloakDirectory", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(5);
+});
+builder.Services.AddSingleton<IUserDirectoryService, KeycloakUserDirectoryService>();
 builder.Services.AddSingleton<ITicketStore, MemoryCacheTicketStore>();
 builder.Services.AddAuthentication(options =>
 {
