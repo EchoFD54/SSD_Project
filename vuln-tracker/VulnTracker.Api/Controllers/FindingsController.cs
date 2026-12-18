@@ -47,6 +47,11 @@ public class FindingsController(IFindingService findingService, IAuthorizationSe
 
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdateFindingDto dto){
+        if (!Enum.IsDefined(dto.Status))
+        {
+            return BadRequest(new { error = "Status must be one of: New, Triaged, InProgress, Remediated, AcceptedRisk." });
+        }
+
         var finding = await findingService.GetByIdAsync(id);
         if (finding is null) return NotFound();
 
@@ -73,6 +78,11 @@ public class FindingsController(IFindingService findingService, IAuthorizationSe
     [HttpPatch("{id:guid}/sla")]
     [Authorize(Policy = AuthPolicies.CanSetSla)]
     public async Task<IActionResult> SetSla(Guid id, [FromBody] SetSlaDto dto){
+        if (dto.SlaDueDate.Date < DateTime.UtcNow.Date)
+        {
+            return BadRequest(new { error = "SLA due date cannot be in the past." });
+        }
+
         var updated = await findingService.SetSlaAsync(id, dto.SlaDueDate, GetCurrentActor());
         return updated is null ? NotFound() : Ok(updated);
     }

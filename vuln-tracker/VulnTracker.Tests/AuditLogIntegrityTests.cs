@@ -143,4 +143,50 @@ public class AuditLogIntegrityTests{
         Assert.True(result.IsIntact);
         Assert.Equal(3, result.TotalEntries);
     }
+
+    
+    [Fact]
+    public void ComputeEntryHash_SeparatorCharacterRearrangement_ProducesDifferentHashes(){
+        var sut = CreateService("k1", new() { ["k1"] = GenerateKeyBase64() });
+        var id = Guid.NewGuid();
+        var findingId = Guid.NewGuid();
+        var ts = sut.NormalizeTimestamp(DateTime.UtcNow);
+
+        var entryA = new AuditLogEntry
+        {
+            Id = id,
+            SequenceNumber = 1,
+            TimestampUtc = ts,
+            ActorId = "u1",
+            ActorUsername = "alice",
+            ActorRole = "PM",
+            Action = "FindingUpdated",
+            FindingId = findingId,
+            Details = "asset\u001fextra",
+            KeyId = "k1",
+            PreviousHash = "GENESIS",
+            EntryHash = string.Empty
+        };
+
+        var entryB = new AuditLogEntry
+        {
+            Id = id,
+            SequenceNumber = 1,
+            TimestampUtc = ts,
+            ActorId = "u1",
+            ActorUsername = "alice",
+            ActorRole = "PM",
+            Action = "FindingUpdated\u001f" + findingId.ToString("N"),
+            FindingId = findingId,
+            Details = "asset",
+            KeyId = "k1",
+            PreviousHash = "GENESIS",
+            EntryHash = string.Empty
+        };
+
+        var hashA = sut.ComputeEntryHash(entryA);
+        var hashB = sut.ComputeEntryHash(entryB);
+
+        Assert.NotEqual(hashA, hashB);
+    }
 }

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
@@ -46,13 +47,13 @@ public sealed class AuditIntegrityService : IAuditIntegrityService{
         return new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc);
     }
 
-    public string ComputeEntryHash(AuditLogEntry entry){
-        if (!_masterKeys.TryGetValue(entry.KeyId, out var masterKey)){
+   public string ComputeEntryHash(AuditLogEntry entry){
+        if (!_masterKeys.TryGetValue(entry.KeyId, out var masterKey))
+        {
             throw new CryptographicException($"Audit HMAC key '{entry.KeyId}' is not available in keyring.");
         }
 
-        var canonicalPayload = BuildCanonicalString(entry);
-        var payloadBytes = Encoding.UTF8.GetBytes(canonicalPayload);
+        var payloadBytes = BuildCanonicalBytes(entry);
 
         var hmacKey = HKDF.DeriveKey(
             HashAlgorithmName.SHA256,
@@ -61,11 +62,13 @@ public sealed class AuditIntegrityService : IAuditIntegrityService{
             salt: null,
             info: HkdfInfo);
 
-        try{
+        try
+        {
             var hashBytes = HMACSHA256.HashData(hmacKey, payloadBytes);
             return Convert.ToHexStringLower(hashBytes);
         }
-        finally{
+        finally
+        {
             CryptographicOperations.ZeroMemory(hmacKey);
         }
     }
@@ -132,10 +135,11 @@ public sealed class AuditIntegrityService : IAuditIntegrityService{
             BrokenAtSequenceNumber: null,
             Message: $"Audit chain intact: all {orderedEntries.Count} HMAC-SHA256 links verified.");
     }
-
-    private string BuildCanonicalString(AuditLogEntry e){
+    
+    private byte[] BuildCanonicalBytes(AuditLogEntry e){
         var normalizedTime = NormalizeTimestamp(e.TimestampUtc).ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-        return string.Join('\u001f',
+        string[] fields =
+        [
             e.SequenceNumber.ToString(),
             e.Id.ToString("N"),
             normalizedTime,
@@ -146,6 +150,21 @@ public sealed class AuditIntegrityService : IAuditIntegrityService{
             e.FindingId.ToString("N"),
             e.Details,
             e.KeyId,
-            e.PreviousHash);
+            e.PreviousHash
+        ];
+
+        using var ms = new MemoryStream();
+        Span<byte> lengthPrefix = stackalloc byte[4];
+
+        foreach (var field in fields)
+        {
+            var utf8 = Encoding.UTF8.GetBytes(field);
+            BinaryPrimitives.WriteInt32BigEndian(lengthPrefix, utf8.Length);
+            ms.Write(lengthPrefix);
+            ms.Write(utf8);
+        }
+
+        return ms.ToArray();
     }
+    
 }
