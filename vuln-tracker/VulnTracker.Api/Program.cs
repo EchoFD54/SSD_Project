@@ -31,6 +31,8 @@ builder.Services.AddSingleton<IReportSigningService, ReportSigningService>();
 builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddSingleton<IAuditIntegrityService, AuditIntegrityService>();
 builder.Services.AddScoped<IAuditLogService, AuditLogService>();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ITicketStore, MemoryCacheTicketStore>();
 builder.Services.AddAuthentication(options =>
 {
     options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
@@ -41,6 +43,9 @@ builder.Services.AddAuthentication(options =>
     options.Cookie.HttpOnly = true;
     options.Cookie.SameSite = SameSiteMode.Lax;
     options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+
+    options.ExpireTimeSpan = TimeSpan.FromHours(8);
+    options.SlidingExpiration = false;
 
     options.Events.OnRedirectToLogin = context =>
     {
@@ -95,12 +100,14 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
+builder.Services
+    .AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
+    .Configure<ITicketStore>((options, store) => options.SessionStore = store);
+
 builder.Services.AddVulnTrackerAuthorization();
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
-
-builder.Services.AddScoped<IFindingRepository, FindingRepository>();
 
 builder.Services.AddRateLimiter(options =>
 {
