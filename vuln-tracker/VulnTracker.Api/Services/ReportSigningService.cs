@@ -24,7 +24,7 @@ public sealed class ReportSigningService : IReportSigningService, IDisposable{
     private readonly MLDsa? _mlDsaKey;
     private readonly ECDsa? _ecDsaKey;
 
-    public ReportSigningService(IOptions<SigningOptions> options, IHostEnvironment environment, ILogger<ReportSigningService> logger){
+   public ReportSigningService(IOptions<SigningOptions> options, IHostEnvironment environment, ILogger<ReportSigningService> logger){
         var cfg = options.Value;
         _keyId = string.IsNullOrWhiteSpace(cfg.KeyId) ? "sig-k1" : cfg.KeyId;
 
@@ -32,9 +32,18 @@ public sealed class ReportSigningService : IReportSigningService, IDisposable{
             ? null
             : cfg.PrivateKeyPem.Replace("\\n", "\n");
 
+        var keyPath = string.IsNullOrWhiteSpace(cfg.KeyStoragePath)
+            ? null
+            : cfg.KeyStoragePath.Trim();
+
+        if (configuredPem is null && keyPath is not null && File.Exists(keyPath)){
+            configuredPem = File.ReadAllText(keyPath, Encoding.UTF8);
+            logger.LogInformation("Loaded persisted report signing key '{KeyId}' from storage.", _keyId);
+        }
+
         if (configuredPem is null && !environment.IsDevelopment()){
             throw new InvalidOperationException(
-                "Signing:PrivateKeyPem must be configured outside Development.");
+                "Signing:PrivateKeyPem or an existing Signing:KeyStoragePath must be configured outside Development.");
         }
 
         if (MLDsa.IsSupported){
@@ -46,8 +55,15 @@ public sealed class ReportSigningService : IReportSigningService, IDisposable{
             }
             else{
                 _mlDsaKey = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
-                logger.LogWarning(
-                    "Generated ephemeral ML-DSA-65 signing key '{KeyId}' for Development.", _keyId);
+                if (keyPath is not null){
+                    SavePrivateKeyPem(keyPath, _mlDsaKey.ExportPkcs8PrivateKeyPem());
+                    logger.LogInformation(
+                        "Generated and persisted ML-DSA-65 signing key '{KeyId}' to storage.", _keyId);
+                }
+                else{
+                    logger.LogWarning(
+                        "Generated ephemeral ML-DSA-65 signing key '{KeyId}' for Development.", _keyId);
+                }
             }
 
             _publicKeyPem = _mlDsaKey.ExportSubjectPublicKeyInfoPem();
@@ -57,12 +73,16 @@ public sealed class ReportSigningService : IReportSigningService, IDisposable{
             _isPostQuantum = false;
 
             _ecDsaKey = ECDsa.Create(ECCurve.NamedCurves.nistP384);
-            if (configuredPem is not null)
-            {
+            if (configuredPem is not null){
                 _ecDsaKey.ImportFromPem(configuredPem);
             }
-            else
-            {
+            else if (keyPath is not null){
+                SavePrivateKeyPem(keyPath, _ecDsaKey.ExportPkcs8PrivateKeyPem());
+                logger.LogInformation(
+                    "OS lacks OpenSSL 3.5+ / CNG PQC support; persisted {Algorithm} signing key '{KeyId}'.",
+                    _algorithm, _keyId);
+            }
+            else{
                 logger.LogWarning(
                     "OS lacks OpenSSL 3.5+ / CNG PQC support; using crypto-agile fallback {Algorithm} with ephemeral key '{KeyId}'.",
                     _algorithm, _keyId);
@@ -191,6 +211,19 @@ public sealed class ReportSigningService : IReportSigningService, IDisposable{
     public void Dispose(){
         _mlDsaKey?.Dispose();
         _ecDsaKey?.Dispose();
+    }
+
+    private static void SavePrivateKeyPem(string path, string pem){
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(directory)){
+            Directory.CreateDirectory(directory);
+        }
+
+        File.WriteAllText(path, pem, Encoding.UTF8);
+
+        if (!OperatingSystem.IsWindows()){
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 }
 

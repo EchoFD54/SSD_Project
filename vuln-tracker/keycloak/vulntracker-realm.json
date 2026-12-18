@@ -33,7 +33,17 @@
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "web-origins",
+        "service_account",
+        "acr",
+        "profile",
+        "roles",
+        "basic",
+        "email"
+      ],
+      "optionalClientScopes": ["kc-admin-api"],
       "rootUrl": "http://localhost:5173",
       "redirectUris": [
         "http://localhost:5173/signin-oidc"
@@ -111,6 +121,14 @@
         { "type": "password", "value": "AuditorPass123!", "temporary": false }
       ],
       "realmRoles": ["Auditor"]
+    },
+    {
+    "username": "service-account-vulntracker-api",
+    "enabled": true,
+    "serviceAccountClientId": "vulntracker-api",
+    "clientRoles": {
+      "realm-management": ["view-users"]
+    }
     }
   ]
 }

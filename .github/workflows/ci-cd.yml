@@ -40,7 +40,7 @@ jobs:
       - name: Setup Node.js for React Frontend
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: vuln-tracker/client/package-lock.json
 

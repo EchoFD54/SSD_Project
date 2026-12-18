@@ -37,3 +37,9 @@ export interface Finding {
   assignedToUserId: string | null
   slaDueDate: string | null
 }
+
+export interface DirectoryUser {
+  id: string
+  username: string
+  email?: string | null
+}

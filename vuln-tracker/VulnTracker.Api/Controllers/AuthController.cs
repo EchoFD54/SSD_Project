@@ -3,12 +3,14 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using VulnTracker.Api.Authorization;
+using VulnTracker.Api.Services;
 
 namespace VulnTracker.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class AuthController : ControllerBase{
+public class AuthController(IUserDirectoryService userDirectoryService) : ControllerBase{
     [HttpGet("login")]
     public IActionResult Login([FromQuery] string? returnUrl = "/"){
         var safeRedirect = Url.IsLocalUrl(returnUrl) ? returnUrl : "/";
@@ -43,5 +45,13 @@ public class AuthController : ControllerBase{
             email = User.FindFirst("email")?.Value,
             roles = User.FindAll("roles").Select(c => c.Value).ToArray()
         });
+    }
+
+    [HttpGet("users")]
+    [Authorize(Policy = AuthPolicies.CanAssignFindings)] // PM & Analyst only
+    public async Task<IActionResult> GetAssignableUsers(CancellationToken cancellationToken)
+    {
+        var users = await userDirectoryService.GetActiveUsersAsync(cancellationToken);
+        return Ok(users);
     }
 }
