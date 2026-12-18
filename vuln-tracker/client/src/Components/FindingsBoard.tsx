@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   SEVERITIES,
   STATUSES,
+  type DirectoryUser,
   type Finding,
   type FindingStatus,
   type SeverityLevel,
@@ -14,12 +15,26 @@ interface FindingsBoardProps {
   onRefresh: () => Promise<void>
 }
 
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json()
+    if (typeof body?.error === 'string' && body.error.trim()) {
+      return body.error
+    }
+  } catch {
+    // Ignore non-JSON error responses
+  }
+  return `${fallback} (HTTP ${res.status}).`
+}
+
 export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardProps) {
   const roles = session.roles ?? []
   const isPm = roles.includes('PM')
   const isAnalyst = roles.includes('Analyst')
   const isDeveloper = roles.includes('Developer')
   const canCreateOrAssign = isPm || isAnalyst
+
+  const [assignableUsers, setAssignableUsers] = useState<DirectoryUser[]>([])
 
   const [searchAsset, setSearchAsset] = useState('')
   const [filterSeverity, setFilterSeverity] = useState('')
@@ -41,6 +56,36 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
 
   const [feedback, setFeedback] = useState<string | null>(null)
 
+  useEffect(() => {
+    if (!canCreateOrAssign) return
+
+    let cancelled = false
+    fetch('/api/auth/users')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data: DirectoryUser[]) => {
+        if (!cancelled && Array.isArray(data)) {
+          setAssignableUsers(data)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAssignableUsers([])
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [canCreateOrAssign])
+
+  function formatAssignee(userId: string | null): string {
+    if (!userId) return 'Unassigned'
+    const match = assignableUsers.find((u) => u.id === userId)
+    if (match) return match.username
+    if (session.subject && userId === session.subject && session.username) {
+      return `${session.username} (you)`
+    }
+    return userId
+  }
+
   const filtered = findings.filter((f) => {
     const query = searchAsset.trim().toLowerCase()
     const matchesQuery =
@@ -49,16 +94,24 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
       f.affectedAsset.toLowerCase().includes(query)
     const matchesSeverity = !filterSeverity || f.severity === filterSeverity
     const matchesStatus = !filterStatus || f.status === filterStatus
+
+    const ownerQuery = filterOwner.trim().toLowerCase()
     const matchesOwner =
-      !filterOwner.trim() ||
-      (f.assignedToUserId ?? '').toLowerCase().includes(filterOwner.trim().toLowerCase())
+      !ownerQuery ||
+      (f.assignedToUserId ?? '').toLowerCase().includes(ownerQuery) ||
+      formatAssignee(f.assignedToUserId).toLowerCase().includes(ownerQuery)
 
     return matchesQuery && matchesSeverity && matchesStatus && matchesOwner
   })
 
   function canUpdateFinding(finding: Finding): boolean {
     if (isPm || isAnalyst) return true
-    return isDeveloper && !!session.subject && finding.assignedToUserId === session.subject
+    return (
+      isDeveloper &&
+      !!session.subject &&
+      finding.assignedToUserId === session.subject &&
+      finding.status !== 'AcceptedRisk'
+    )
   }
 
   async function handleCreate(e: FormEvent) {
@@ -76,7 +129,7 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
     })
 
     if (!res.ok) {
-      setFeedback(`Create failed (HTTP ${res.status}).`)
+      setFeedback(await readErrorMessage(res, 'Create failed'))
       return
     }
 
@@ -109,7 +162,7 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
     })
 
     if (!res.ok) {
-      setFeedback(`Update denied or failed (HTTP ${res.status}).`)
+      setFeedback(await readErrorMessage(res, 'Update denied or failed'))
       return
     }
 
@@ -118,8 +171,8 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
     await onRefresh()
   }
 
-  async function handleAssign(id: string) {
-    const userId = (assignInputs[id] ?? '').trim()
+  async function handleAssign(id: string, currentAssignedUserId: string | null) {
+    const userId = (assignInputs[id] ?? currentAssignedUserId ?? '').trim()
     if (!userId) return
 
     setFeedback(null)
@@ -130,7 +183,7 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
     })
 
     if (!res.ok) {
-      setFeedback(`Assign failed (HTTP ${res.status}).`)
+      setFeedback(await readErrorMessage(res, 'Assign failed'))
       return
     }
 
@@ -138,8 +191,8 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
     await onRefresh()
   }
 
-  async function handleSetSla(id: string) {
-    const dateVal = slaInputs[id]
+  async function handleSetSla(id: string, currentSlaDate: string | null) {
+    const dateVal = slaInputs[id] ?? (currentSlaDate ? currentSlaDate.slice(0, 10) : '')
     if (!dateVal) return
 
     setFeedback(null)
@@ -150,7 +203,7 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
     })
 
     if (!res.ok) {
-      setFeedback(`Setting SLA failed (HTTP ${res.status}).`)
+      setFeedback(await readErrorMessage(res, 'Setting SLA failed'))
       return
     }
 
@@ -158,7 +211,7 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
     await onRefresh()
   }
 
-  
+  const todayDate = new Date().toISOString().slice(0, 10)
   const allowedStatusesForEdit = canCreateOrAssign
     ? STATUSES
     : STATUSES.filter((s) => s !== 'AcceptedRisk')
@@ -227,7 +280,7 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
             ))}
           </select>
           <input
-            placeholder="Filter by owner sub..."
+            placeholder="Filter by owner..."
             value={filterOwner}
             onChange={(e) => setFilterOwner(e.target.value)}
           />
@@ -243,6 +296,8 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
                 f.status !== 'Remediated' &&
                 f.status !== 'AcceptedRisk' &&
                 new Date(f.slaDueDate) < new Date()
+
+              const selectedAssignee = assignInputs[f.id] ?? f.assignedToUserId ?? ''
 
               return (
                 <article key={f.id} className="finding-item">
@@ -296,7 +351,7 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
 
                   <div className="meta-row">
                     <span>Discovered: {new Date(f.discoveryDate).toLocaleDateString()}</span>
-                    <span>Assigned: <code>{f.assignedToUserId ?? 'Unassigned'}</code></span>
+                    <span>Assigned: <code>{formatAssignee(f.assignedToUserId)}</code></span>
                     <span>
                       SLA:{' '}
                       {f.slaDueDate ? new Date(f.slaDueDate).toLocaleDateString() : 'Not set'}
@@ -313,14 +368,24 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
 
                     {canCreateOrAssign && (
                       <div className="inline-control">
-                        <input
-                          placeholder="User sub ID"
-                          value={assignInputs[f.id] ?? f.assignedToUserId ?? ''}
+                        <select
+                          value={selectedAssignee}
                           onChange={(e) =>
                             setAssignInputs({ ...assignInputs, [f.id]: e.target.value })
                           }
-                        />
-                        <button type="button" onClick={() => handleAssign(f.id)}>
+                        >
+                          <option value="">Select user...</option>
+                          {assignableUsers.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.email ? `${u.username} (${u.email})` : u.username}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!selectedAssignee}
+                          onClick={() => handleAssign(f.id, f.assignedToUserId)}
+                        >
                           Assign
                         </button>
                       </div>
@@ -330,12 +395,16 @@ export function FindingsBoard({ session, findings, onRefresh }: FindingsBoardPro
                       <div className="inline-control">
                         <input
                           type="date"
+                          min={todayDate}
                           value={slaInputs[f.id] ?? (f.slaDueDate ? f.slaDueDate.slice(0, 10) : '')}
                           onChange={(e) =>
                             setSlaInputs({ ...slaInputs, [f.id]: e.target.value })
                           }
                         />
-                        <button type="button" onClick={() => handleSetSla(f.id)}>
+                        <button
+                          type="button"
+                          onClick={() => handleSetSla(f.id, f.slaDueDate)}
+                        >
                           Set SLA
                         </button>
                       </div>
